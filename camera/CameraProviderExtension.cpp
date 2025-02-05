@@ -1,62 +1,65 @@
 /*
- * SPDX-FileCopyrightText: (C) 2025 Paranoid Android
+ * Copyright (C) 2024 LibreMobileOS Foundation
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "CameraProviderExtension"
-
 #include "CameraProviderExtension.h"
-#include <android-base/file.h>
-#include <android-base/logging.h>
 
-using ::android::base::ReadFileToString;
-using ::android::base::WriteStringToFile;
+#include <fstream>
 
-static const std::string kTorchBrightnessNodes[] = {
-        "/sys/class/leds/led:torch_0/brightness",
-        "/sys/class/leds/led:torch_1/brightness",
-        "/sys/class/leds/led:torch_2/brightness",
-        "/sys/class/leds/led:torch_3/brightness",
-};
+#define TORCH_BRIGHTNESS "brightness"
+#define TORCH_MAX_BRIGHTNESS "max_brightness"
+#define TOGGLE_SWITCH "/sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:switch_2/brightness"
+static std::string kTorchLedPath = "/sys/devices/platform/soc/c42d000.qcom,spmi/spmi-0/0-02/c42d000.qcom,spmi:qcom,pm8350c@2:qcom,flash_led@ee00/leds/led:torch_0";
+
+/**
+ * Write value to path and close file.
+ */
+template <typename T>
+static void set(const std::string& path, const T& value) {
+    std::ofstream file(path);
+    file << value;
+}
+
+/**
+ * Read value from the path and close file.
+ */
+template <typename T>
+static T get(const std::string& path, const T& def) {
+    std::ifstream file(path);
+    T result;
+
+    file >> result;
+    return file.fail() ? def : result;
+}
 
 bool supportsTorchStrengthControlExt() {
     return true;
 }
 
-bool supportsSetTorchModeExt() {
-    return false;
-}
-
 int32_t getTorchDefaultStrengthLevelExt() {
-    return 65;
+    return 7;
 }
 
 int32_t getTorchMaxStrengthLevelExt() {
-    // Hardware limit is 500, however we limit to 300 for safety reasons.
-    return 300;
+    // In our device, both LEDs has same maximum value
+    // so get from one.
+    auto node = kTorchLedPath + "/" + TORCH_MAX_BRIGHTNESS;
+    return get(node, 0);
 }
 
 int32_t getTorchStrengthLevelExt() {
-    // We write the same value in all the LEDs, so get from the first one.
-    auto node = kTorchBrightnessNodes[0];
-    if (std::string value; ReadFileToString(node, &value, true))
-        return std::stoi(value);
-    else
-        LOG(ERROR) << "Failed to read from node: " << node;
-
-    return getTorchDefaultStrengthLevelExt();
+    // We write same value in the both LEDs,
+    // so get from one.
+    auto node = kTorchLedPath + "/" + TORCH_BRIGHTNESS;
+    return get(node, 0);
 }
 
 void setTorchStrengthLevelExt(int32_t torchStrength) {
-    LOG(DEBUG) << "setTorchStrengthLevelExt(" << torchStrength << ")";
-    auto value = std::to_string(torchStrength);
-    for (auto& node : kTorchBrightnessNodes) {
-        if (!WriteStringToFile(value, node, true))
-            LOG(ERROR) << "Failed writing value " << value << " to node: " << node;
-    }
-}
-
-void setTorchModeExt(bool enabled) {
-    LOG(DEBUG) << "setTorchModeExt(" << enabled << ")";
-    // noop
+    set(TOGGLE_SWITCH, 0);
+    auto node = kTorchLedPath + "/" + TORCH_BRIGHTNESS;
+    set(node, torchStrength);
+    if (torchStrength > 0)
+        set(TOGGLE_SWITCH, 255);
 }
